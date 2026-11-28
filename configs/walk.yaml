@@ -1,0 +1,9 @@
+env:
+  clip: walk
+  use_rsi: true
+  use_et: true
+  task_weight: 0.0
+  control_hz: 30
+  max_episode_steps: 300
+seed: 0
+policy_std: 0.05
