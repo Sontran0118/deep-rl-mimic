@@ -1,0 +1,130 @@
+<!--
+DeepMimic humanoid (paper section 8 / Table 1), ported from xbpeng/DeepMimic
+data/characters/humanoid3d.txt (MIT). 13 articulated links + 2 welded hands,
+45 kg, 1.62 m standing height, 34 DoF.
+
+Frames: every body below the root uses DeepMimic's local frame (y up, x
+forward, +z = character's right). The root body's default quat rotates that
+frame +90 deg about world x into MuJoCo's z-up world, so the character stands
+at qpos0. Consequently clip joint quaternions (w, x, y, z) and knee/elbow
+angles copy straight into qpos; only the root position and rotation need the
+frame change (see deepmimic/envs/humanoid.py).
+
+qpos / qvel layout (MuJoCo depth-first order, which differs from the clip's
+column order; map by joint name):
+
+  #   joint            type     qpos  qvel  action  parent link
+  0   root             free     0-6   0-5   -       -
+  1   chest            ball     7-10  6-8   0-3     pelvis
+  2   neck             ball     11-14 9-11  4-7     torso
+  3   right_shoulder   ball     15-18 12-14 8-11    torso
+  4   right_elbow      hinge    19    15    12      right_upper_arm
+  5   left_shoulder    ball     20-23 16-18 13-16   torso
+  6   left_elbow       hinge    24    19    17      left_upper_arm
+  7   right_hip        ball     25-28 20-22 18-21   pelvis
+  8   right_knee       hinge    29    23    22      right_thigh
+  9   right_ankle      ball     30-33 24-26 23-26   right_shin
+  10  left_hip         ball     34-37 27-29 27-30   pelvis
+  11  left_knee        hinge    38    30    31      left_thigh
+  12  left_ankle       ball     39-42 31-33 32-35   left_shin
+  totals: nq = 43, nv = 34, action = 8 ball x 4 (axis-angle) + 4 hinge = 36
+
+Hinges rotate about local z, as in DeepMimic: knees [-3.14, 0], elbows [0, 3.14].
+Ball-joint per-axis limits from DeepMimic are not representable as a MuJoCo
+ball range and are left unlimited. Self-collision is disabled; only the
+character-floor contact is simulated. Actuators / PD control come in #8.
+-->
+<mujoco model="deepmimic_humanoid">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.000833333333" gravity="0 0 -9.81"/>
+
+  <default>
+    <joint damping="0" armature="0"/>
+    <geom contype="1" conaffinity="0" condim="3" friction="0.9 0.005 0.0001"
+          rgba="0.4706 0.549 0.6863 1"/>
+    <site size="0.02" rgba="1 0.3 0.3 1"/>
+  </default>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512"
+             rgb1="0.2 0.3 0.4" rgb2="0.3 0.4 0.5"/>
+    <material name="grid" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 4" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="20 20 0.1" material="grid"
+          contype="1" conaffinity="1"/>
+
+    <body name="pelvis" pos="0 0 0.8815" quat="0.70710678 0.70710678 0 0">
+      <freejoint name="root"/>
+      <geom name="pelvis" type="sphere" size="0.09" pos="0 0.07 0" mass="6"/>
+
+      <body name="torso" pos="0 0.236151 0">
+        <joint name="chest" type="ball"/>
+        <geom name="torso" type="sphere" size="0.11" pos="0 0.12 0" mass="14"/>
+
+        <body name="head" pos="0 0.223894 0">
+          <joint name="neck" type="ball"/>
+          <geom name="head" type="sphere" size="0.1025" pos="0 0.175 0" mass="2"/>
+        </body>
+
+        <body name="right_upper_arm" pos="-0.02405 0.2435 0.18311">
+          <joint name="right_shoulder" type="ball"/>
+          <geom type="capsule" size="0.045" fromto="0 -0.05 0 0 -0.23 0" mass="1.5"/>
+          <body name="right_forearm" pos="0 -0.274788 0">
+            <joint name="right_elbow" type="hinge" axis="0 0 1" range="0 3.14"/>
+            <geom type="capsule" size="0.04" fromto="0 -0.0525 0 0 -0.1875 0" mass="1"/>
+            <body name="right_hand_link" pos="0 -0.258947 0">
+              <geom type="sphere" size="0.04" mass="0.5"/>
+              <site name="right_hand"/>
+            </body>
+          </body>
+        </body>
+
+        <body name="left_upper_arm" pos="-0.02405 0.2435 -0.18311">
+          <joint name="left_shoulder" type="ball"/>
+          <geom type="capsule" size="0.045" fromto="0 -0.05 0 0 -0.23 0" mass="1.5"/>
+          <body name="left_forearm" pos="0 -0.274788 0">
+            <joint name="left_elbow" type="hinge" axis="0 0 1" range="0 3.14"/>
+            <geom type="capsule" size="0.04" fromto="0 -0.0525 0 0 -0.1875 0" mass="1"/>
+            <body name="left_hand_link" pos="0 -0.258947 0">
+              <geom type="sphere" size="0.04" mass="0.5"/>
+              <site name="left_hand"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <body name="right_thigh" pos="0 0 0.084887">
+        <joint name="right_hip" type="ball"/>
+        <geom type="capsule" size="0.055" fromto="0 -0.06 0 0 -0.36 0" mass="4.5"/>
+        <body name="right_shin" pos="0 -0.421546 0">
+          <joint name="right_knee" type="hinge" axis="0 0 1" range="-3.14 0"/>
+          <geom type="capsule" size="0.05" fromto="0 -0.045 0 0 -0.355 0" mass="3"/>
+          <body name="right_foot_link" pos="0 -0.40987 0">
+            <joint name="right_ankle" type="ball"/>
+            <geom name="right_foot" type="box" size="0.0885 0.0275 0.045"
+                  pos="0.045 -0.0225 0" mass="1"/>
+            <site name="right_foot"/>
+          </body>
+        </body>
+      </body>
+
+      <body name="left_thigh" pos="0 0 -0.084887">
+        <joint name="left_hip" type="ball"/>
+        <geom type="capsule" size="0.055" fromto="0 -0.06 0 0 -0.36 0" mass="4.5"/>
+        <body name="left_shin" pos="0 -0.421546 0">
+          <joint name="left_knee" type="hinge" axis="0 0 1" range="-3.14 0"/>
+          <geom type="capsule" size="0.05" fromto="0 -0.045 0 0 -0.355 0" mass="3"/>
+          <body name="left_foot_link" pos="0 -0.40987 0">
+            <joint name="left_ankle" type="ball"/>
+            <geom name="left_foot" type="box" size="0.0885 0.0275 0.045"
+                  pos="0.045 -0.0225 0" mass="1"/>
+            <site name="left_foot"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
