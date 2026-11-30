@@ -4,6 +4,6 @@ env:
   use_et: true
   task_weight: 0.0
   control_hz: 30
-  max_episode_steps: 300
+  max_episode_steps: 600  # 20 s at 30 Hz (paper §10.4)
 seed: 0
 policy_std: 0.05
