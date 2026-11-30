@@ -1,0 +1,32 @@
+# walk on the GPU: MJX simulates n_envs humanoids in parallel; networks on CUDA.
+# Needs: pip install -e ".[mjx]" && pip install "jax[cuda12]==0.5.3" (see README).
+#
+# PPO starting point for large batches (NOT tuned yet): batch = n_envs x 32 steps.
+# The paper's batch of 4096 is too small to keep a GPU busy; with 8x larger
+# batches there are 8x fewer updates per sample, so expect to tune lr_policy
+# (and possibly epochs) on the first GPU runs.
+skill: walk
+env_id: mjx
+device: auto
+env:
+  clip: walk
+  use_rsi: true
+  use_et: true
+  task_weight: 0.0
+  control_hz: 30
+  max_episode_steps: 600  # 20 s at 30 Hz (paper §10.4)
+seed: 0
+n_envs: 1024
+total_steps: 61_000_000
+checkpoint_every: 5_000_000
+torch_threads: 4
+ppo:
+  gamma: 0.95
+  lam: 0.95
+  clip: 0.2
+  batch_size: 32768
+  minibatch_size: 2048
+  epochs: 5
+  lr_policy: 2.5e-5
+  lr_value: 1.0e-2
+  policy_std: 0.05

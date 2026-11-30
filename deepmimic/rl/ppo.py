@@ -72,50 +72,84 @@ class EpisodeTracker:
         return out
 
 
+def resolve_device(name: str | None) -> torch.device:
+    """``cpu``, ``cuda`` or ``auto`` (cuda when available). MPS is not supported:
+    the observation normalizer keeps float64 statistics."""
+    name = (name or "cpu").lower()
+    if name == "auto":
+        name = "cuda" if torch.cuda.is_available() else "cpu"
+    if name.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("device 'cuda' requested but torch.cuda.is_available() is False")
+    if name not in ("cpu",) and not name.startswith("cuda"):
+        raise ValueError(f"unsupported device {name!r}; use cpu, cuda or auto")
+    return torch.device(name)
+
+
 class PPO:
-    def __init__(self, obs_dim: int, action_dim: int, config: PPOConfig, seed: int = 0):
+    def __init__(self, obs_dim: int, action_dim: int, config: PPOConfig, seed: int = 0,
+                 device: str | torch.device = "cpu"):
         self.config = config
-        self.policy = PolicyNet(obs_dim, action_dim, std=config.policy_std)
-        self.value = ValueNet(obs_dim)
-        self.normalizer = ObservationNormalizer(obs_dim)
+        self.device = device if isinstance(device, torch.device) else resolve_device(device)
+        self.policy = PolicyNet(obs_dim, action_dim, std=config.policy_std).to(self.device)
+        self.value = ValueNet(obs_dim).to(self.device)
+        self.normalizer = ObservationNormalizer(obs_dim).to(self.device)
         self.policy_opt = torch.optim.Adam(self.policy.parameters(), lr=config.lr_policy)
         self.value_opt = torch.optim.Adam(self.value.parameters(), lr=config.lr_value)
-        self.torch_gen = torch.Generator().manual_seed(seed)
+        self.torch_gen = torch.Generator(device=self.device).manual_seed(seed)
         self.np_rng = np.random.default_rng(seed)
+
+    def _tensor(self, x) -> torch.Tensor:
+        # np.require: arrays coming from JAX are read-only, which torch warns about.
+        return torch.as_tensor(np.require(x, dtype=np.float32, requirements="W"), device=self.device)
 
     # ----- acting ---------------------------------------------------------------
     @torch.no_grad()
     def act(self, obs: np.ndarray, deterministic: bool = False):
-        x = self.normalizer(torch.as_tensor(obs, dtype=torch.float32))
+        x = self.normalizer(self._tensor(obs))
         dist = self.policy(x)
         if deterministic:
             action = dist.mean
         else:
-            noise = torch.randn(dist.mean.shape, generator=self.torch_gen)
+            noise = torch.randn(dist.mean.shape, generator=self.torch_gen, device=self.device)
             action = dist.mean + noise * dist.base_dist.scale
-        return action.numpy(), dist.log_prob(action).numpy(), self.value(x).numpy()
+        return (action.cpu().numpy(), dist.log_prob(action).cpu().numpy(),
+                self.value(x).cpu().numpy())
 
     @torch.no_grad()
     def predict_value(self, obs: np.ndarray) -> np.ndarray:
-        return self.value(self.normalizer(torch.as_tensor(obs, dtype=torch.float32))).numpy()
+        return self.value(self.normalizer(self._tensor(obs))).cpu().numpy()
 
     # ----- rollout ---------------------------------------------------------------
     def collect(self, venv, obs: np.ndarray, num_steps: int, tracker: EpisodeTracker):
-        """Run ``num_steps`` vector steps; returns ``(rollout, next_obs, stats)``."""
+        """Run ``num_steps`` vector steps; returns ``(rollout, next_obs, stats)``.
+
+        ``infos`` from the vector env may be a list of per-env dicts or one dict of
+        batched arrays (as from the MJX env).
+        """
         n = venv.num_envs
         buf = defaultdict(list)
         term_sums, term_count = defaultdict(float), 0
-        final_values = []  # (t, env, V(final obs)) for truncated episodes
+        final_values = []  # (t, env indices, V(final obs)) for truncated episodes
         for t in range(num_steps):
             actions, logp, values = self.act(obs)
             next_obs, rewards, terminated, truncated, infos = venv.step(actions)
-            for i in np.flatnonzero(truncated & ~terminated):
-                final_values.append((t, i, self.predict_value(infos[i]["final_observation"][None])[0]))
-            for info in infos:
+            batched = isinstance(infos, dict)
+            idx = np.flatnonzero(truncated & ~terminated)
+            if idx.size:
+                final = (infos["final_observation"][idx] if batched
+                         else np.stack([infos[i]["final_observation"] for i in idx]))
+                final_values.append((t, idx, self.predict_value(final)))
+            if batched:
                 for k in REWARD_TERMS:
-                    if k in info:
-                        term_sums[k] += float(info[k])
-                term_count += 1
+                    if k in infos:
+                        term_sums[k] += float(np.sum(infos[k]))
+                term_count += n
+            else:
+                for info in infos:
+                    for k in REWARD_TERMS:
+                        if k in info:
+                            term_sums[k] += float(info[k])
+                    term_count += 1
             tracker.update(rewards, terminated | truncated)
             for key, val in (("obs", obs), ("actions", actions), ("logp", logp), ("values", values),
                              ("rewards", rewards), ("terminated", terminated), ("truncated", truncated)):
@@ -127,8 +161,8 @@ class PPO:
         next_values = np.empty_like(rollout["values"])
         next_values[:-1] = rollout["values"][1:]
         next_values[-1] = self.predict_value(obs)
-        for t, i, v in final_values:
-            next_values[t, i] = v
+        for t, idx, v in final_values:
+            next_values[t, idx] = v
         rollout["next_values"] = next_values
         stats = {f"reward/{k}": v / term_count for k, v in term_sums.items()}
         stats["reward/step_mean"] = float(rollout["rewards"].mean())
@@ -142,11 +176,11 @@ class PPO:
         adv, returns = compute_gae(rollout["rewards"], rollout["values"], rollout["next_values"],
                                    rollout["terminated"], rollout["truncated"], cfg.gamma, cfg.lam)
         flat = lambda x: x.reshape(-1, *x.shape[2:])  # noqa: E731
-        obs = torch.as_tensor(flat(rollout["obs"]), dtype=torch.float32)
-        actions = torch.as_tensor(flat(rollout["actions"]), dtype=torch.float32)
-        old_logp = torch.as_tensor(flat(rollout["logp"]), dtype=torch.float32)
-        adv_t = torch.as_tensor(normalize_advantages(flat(adv)), dtype=torch.float32)
-        returns_t = torch.as_tensor(flat(returns), dtype=torch.float32)
+        obs = self._tensor(flat(rollout["obs"]))
+        actions = self._tensor(flat(rollout["actions"]))
+        old_logp = self._tensor(flat(rollout["logp"]))
+        adv_t = self._tensor(normalize_advantages(flat(adv)))
+        returns_t = self._tensor(flat(returns))
         obs_n = self.normalizer(obs)
 
         size = obs.shape[0]
@@ -155,7 +189,7 @@ class PPO:
         for _ in range(cfg.epochs):
             perm = self.np_rng.permutation(size)
             for start in range(0, size, mb):
-                idx = torch.as_tensor(perm[start:start + mb])
+                idx = torch.as_tensor(perm[start:start + mb], device=self.device)
                 logp = self.policy(obs_n[idx]).log_prob(actions[idx])
                 log_ratio = logp - old_logp[idx]
                 ratio = log_ratio.exp()
@@ -174,16 +208,16 @@ class PPO:
                     torch.nn.utils.clip_grad_norm_(self.value.parameters(), cfg.max_grad_norm)
                 self.value_opt.step()
 
-                with torch.no_grad():
-                    logs["loss/policy"].append(policy_loss.item())
-                    logs["loss/value"].append(value_loss.item())
-                    logs["ppo/approx_kl"].append(((ratio - 1) - log_ratio).mean().item())
-                    logs["ppo/clip_fraction"].append(((ratio - 1).abs() > cfg.clip).float().mean().item())
+                with torch.no_grad():  # kept on device; one sync at the end of the update
+                    logs["loss/policy"].append(policy_loss.detach())
+                    logs["loss/value"].append(value_loss.detach())
+                    logs["ppo/approx_kl"].append(((ratio - 1) - log_ratio).mean())
+                    logs["ppo/clip_fraction"].append(((ratio - 1).abs() > cfg.clip).float().mean())
 
         with torch.no_grad():
-            pred = self.value(obs_n).numpy()
+            pred = self.value(obs_n).cpu().numpy()
         var = np.var(flat(returns))
-        out = {k: float(np.mean(v)) for k, v in logs.items()}
+        out = {k: float(torch.stack(v).mean().item()) for k, v in logs.items()}
         out["ppo/explained_variance"] = float(1 - np.var(flat(returns) - pred) / var) if var > 0 else 0.0
         out["value/mean_target"] = float(returns.mean())
         # Normalizer statistics change only after the update (see module docstring).
@@ -203,5 +237,8 @@ class PPO:
         self.normalizer.load_state_dict(state["normalizer"])
         self.policy_opt.load_state_dict(state["policy_opt"])
         self.value_opt.load_state_dict(state["value_opt"])
-        self.torch_gen.set_state(state["torch_gen"])
+        try:
+            self.torch_gen.set_state(state["torch_gen"])
+        except RuntimeError:  # saved on a different device type: keep the fresh seeded stream
+            pass
         self.np_rng.bit_generator.state = state["np_rng"]

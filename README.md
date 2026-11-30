@@ -24,7 +24,8 @@ On macOS or Linux, use `python3.11 -m venv .venv` (any 3.10–3.12; a plain `pyt
 | `python scripts/train.py --config configs/walk.yaml` | Full training run for one skill. |
 | `python scripts/playback.py --clip walk` | GIF of the reference clip on the humanoid (no physics). |
 | `python scripts/pd_sanity.py --clip walk` | PD controller checks: stand, pinned-root tracking, open-loop replay. |
-| `python scripts/bench_vec.py` | Environment throughput for 1/8/16/32 parallel envs. |
+| `python scripts/bench_vec.py` | CPU environment throughput for 1/8/16/32 parallel envs. |
+| `python scripts/bench_mjx.py` | GPU (MJX) environment throughput for several batch sizes. |
 
 ## Training
 
@@ -37,6 +38,21 @@ python scripts/train.py --config configs/walk.yaml --resume      # continue from
 ```
 
 Each run writes to `runs/{skill}_rsi{0|1}_et{0|1}_seed{seed}/`: the resolved `config.yaml`, TensorBoard scalars (`tensorboard --logdir runs`), and `checkpoints/latest.pt` plus `step_<n>.pt` every `checkpoint_every` steps. A checkpoint holds the policy, value network, observation normalizer, optimizers, RNG states, config and step count. Logged scalars include episode return and length, each reward term (`reward/r_pose`, …), policy and value losses, approximate KL, clip fraction, explained variance and steps/s.
+
+## Training on a GPU (MJX)
+
+`deepmimic/mjx/` is a JAX port of `MimicEnv` on [MJX](https://mujoco.readthedocs.io/en/stable/mjx.html): the same model, PD control, observation, reward and RSI/ET, but thousands of humanoids stepped in parallel on one GPU. `tests/test_mjx_env.py` checks it against the CPU env (PD torques, observation and reward match on the same state; rollouts agree, with small velocity differences at foot impacts from MJX's float32 contact solver).
+
+On a Linux machine with an NVIDIA GPU:
+
+```sh
+bash scripts/setup_gpu.sh        # venv, CUDA torch + JAX, GPU checks, tests, MJX benchmark
+tmux new -s walk
+source .venv/bin/activate && export XLA_PYTHON_CLIENT_PREALLOCATE=false
+python scripts/train.py --config configs/walk_mjx.yaml --n-envs 2048
+```
+
+`configs/walk_mjx.yaml` uses `env_id: mjx` and `device: auto` (networks on CUDA). Its PPO batch is much larger than the paper's, so the learning rates there are a starting point to tune. For development without a GPU, `pip install -e ".[mjx]"` installs CPU JAX, which runs the same code slowly.
 
 ## Environment contract
 

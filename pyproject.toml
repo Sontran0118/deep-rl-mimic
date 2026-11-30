@@ -9,7 +9,7 @@ description = "A course project reproducing elements of DeepMimic"
 requires-python = ">=3.10,<3.13"
 dependencies = [
   "numpy==1.26.4",
-  "torch==2.5.1",
+  "torch==2.8.0",
   "gymnasium==1.0.0",
   "mujoco==3.2.7",
   "tensorboard==2.18.0",
@@ -24,3 +24,7 @@ include = ["deepmimic*"]
 [tool.setuptools.package-data]
 "deepmimic.data" = ["motions/*.txt", "motions/LICENSE-DeepMimic"]
 "deepmimic" = ["assets/*.xml"]
+
+[project.optional-dependencies]
+# GPU simulation (deepmimic.mjx). On a CUDA machine also run: pip install "jax[cuda12]==0.5.3"
+mjx = ["mujoco-mjx==3.2.7", "jax==0.5.3", "jaxlib==0.5.3"]

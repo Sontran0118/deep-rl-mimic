@@ -6,3 +6,4 @@ __pycache__/
 runs/
 checkpoints/
 *.mp4
+.venv-mjx/
