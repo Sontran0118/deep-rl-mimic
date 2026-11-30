@@ -1,0 +1,18 @@
+# Per-joint PD gains and torque limits for the humanoid (#8).
+# Gains: xbpeng/DeepMimic data/controllers/humanoid3d_ctrl.txt.
+# Torque limits: TorqueLim in data/characters/humanoid3d.txt.
+# kp in N*m/rad, kd in N*m*s/rad, torque_limit in N*m (ball joints clip the
+# 3-D torque by its norm, hinges clip the scalar).
+joints:
+  chest:          {kp: 1000, kd: 100, torque_limit: 200}
+  neck:           {kp: 100,  kd: 10,  torque_limit: 50}
+  right_shoulder: {kp: 400,  kd: 40,  torque_limit: 100}
+  right_elbow:    {kp: 300,  kd: 30,  torque_limit: 60}
+  left_shoulder:  {kp: 400,  kd: 40,  torque_limit: 100}
+  left_elbow:     {kp: 300,  kd: 30,  torque_limit: 60}
+  right_hip:      {kp: 500,  kd: 50,  torque_limit: 200}
+  right_knee:     {kp: 500,  kd: 50,  torque_limit: 150}
+  right_ankle:    {kp: 400,  kd: 40,  torque_limit: 90}
+  left_hip:       {kp: 500,  kd: 50,  torque_limit: 200}
+  left_knee:      {kp: 500,  kd: 50,  torque_limit: 150}
+  left_ankle:     {kp: 400,  kd: 40,  torque_limit: 90}
