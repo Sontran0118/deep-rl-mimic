@@ -1,0 +1,19 @@
+# PPO sanity gate (#12): Pendulum-v1 should reach a return of about -200 within ~100k steps.
+skill: pendulum
+env_id: pendulum
+env: {}
+seed: 0
+n_envs: 8
+total_steps: 250_000
+checkpoint_every: 100_000
+torch_threads: 4
+ppo:
+  gamma: 0.95
+  lam: 0.95
+  clip: 0.2
+  batch_size: 2048
+  minibatch_size: 256
+  epochs: 10
+  lr_policy: 3.0e-4
+  lr_value: 1.0e-3
+  policy_std: 0.5
