@@ -32,11 +32,13 @@ column order; map by joint name):
 Hinges rotate about local z, as in DeepMimic: knees [-3.14, 0], elbows [0, 3.14].
 Ball-joint per-axis limits from DeepMimic are not representable as a MuJoCo
 ball range and are left unlimited. Self-collision is disabled; only the
-character-floor contact is simulated. Actuators / PD control come in #8.
+character-floor contact is simulated. Joint torques come from the PD controller
+in deepmimic/envs/pd_control.py (gains in configs/pd_gains.yaml), which also
+sets joint damping = kd; there are no MuJoCo actuators.
 -->
 <mujoco model="deepmimic_humanoid">
   <compiler angle="radian" autolimits="true"/>
-  <option timestep="0.000833333333" gravity="0 0 -9.81"/>
+  <option timestep="0.000833333333" gravity="0 0 -9.81" integrator="implicitfast"/>
 
   <default>
     <joint damping="0" armature="0"/>
