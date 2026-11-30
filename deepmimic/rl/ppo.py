@@ -105,12 +105,12 @@ class PPO:
         n = venv.num_envs
         buf = defaultdict(list)
         term_sums, term_count = defaultdict(float), 0
-        for _ in range(num_steps):
+        final_values = []  # (t, env, V(final obs)) for truncated episodes
+        for t in range(num_steps):
             actions, logp, values = self.act(obs)
             next_obs, rewards, terminated, truncated, infos = venv.step(actions)
-            next_values = self.predict_value(next_obs)
             for i in np.flatnonzero(truncated & ~terminated):
-                next_values[i] = self.predict_value(infos[i]["final_observation"][None])[0]
+                final_values.append((t, i, self.predict_value(infos[i]["final_observation"][None])[0]))
             for info in infos:
                 for k in REWARD_TERMS:
                     if k in info:
@@ -118,11 +118,18 @@ class PPO:
                 term_count += 1
             tracker.update(rewards, terminated | truncated)
             for key, val in (("obs", obs), ("actions", actions), ("logp", logp), ("values", values),
-                             ("rewards", rewards), ("next_values", next_values),
-                             ("terminated", terminated), ("truncated", truncated)):
+                             ("rewards", rewards), ("terminated", terminated), ("truncated", truncated)):
                 buf[key].append(val)
             obs = next_obs
         rollout = {k: np.stack(v) for k, v in buf.items()}  # (T, N, ...)
+        # V(s_{t+1}) is the next step's value estimate, so the value net runs once per step;
+        # only the last step and truncated episodes (whose s_{t+1} was replaced by a reset) need more.
+        next_values = np.empty_like(rollout["values"])
+        next_values[:-1] = rollout["values"][1:]
+        next_values[-1] = self.predict_value(obs)
+        for t, i, v in final_values:
+            next_values[t, i] = v
+        rollout["next_values"] = next_values
         stats = {f"reward/{k}": v / term_count for k, v in term_sums.items()}
         stats["reward/step_mean"] = float(rollout["rewards"].mean())
         stats.update(tracker.drain())
