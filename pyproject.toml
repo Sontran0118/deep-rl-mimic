@@ -19,3 +19,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["deepmimic*"]
+
+[tool.setuptools.package-data]
+"deepmimic.data" = ["motions/*.txt", "motions/LICENSE-DeepMimic"]
