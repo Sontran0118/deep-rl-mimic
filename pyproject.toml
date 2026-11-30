@@ -22,3 +22,4 @@ include = ["deepmimic*"]
 
 [tool.setuptools.package-data]
 "deepmimic.data" = ["motions/*.txt", "motions/LICENSE-DeepMimic"]
+"deepmimic" = ["assets/*.xml"]
