@@ -67,6 +67,15 @@ class StablePDController:
             raise KeyError(f"gains given for unknown joints: {sorted(unused)}")
         model.dof_damping[:] = self.kd
         model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+        # Index arrays so torque clipping runs without a per-joint Python loop.
+        self._names = [j[0] for j in self.joints]
+        ball = [i for i, j in enumerate(self.joints) if j[1] == mujoco.mjtJoint.mjJNT_BALL]
+        hinge = [i for i, j in enumerate(self.joints) if j[1] != mujoco.mjtJoint.mjJNT_BALL]
+        self._ball_idx, self._hinge_idx = np.array(ball), np.array(hinge)
+        self._ball_dofs = np.array([[self.joints[i][3] + k for k in range(3)] for i in ball])
+        self._hinge_dofs = np.array([self.joints[i][3] for i in hinge])
+        self._ball_limits = np.array([self.joints[i][5] for i in ball])
+        self._hinge_limits = np.array([self.joints[i][5] for i in hinge])
         self.reset_stats()
 
     # ----- action <-> target pose -------------------------------------------
@@ -116,22 +125,27 @@ class StablePDController:
 
     def _clip(self, tau: np.ndarray) -> np.ndarray:
         tau = tau.copy()
-        for name, jtype, _, dof, _, limit in self.joints:
-            if jtype == mujoco.mjtJoint.mjJNT_BALL:
-                norm = np.linalg.norm(tau[dof:dof + 3])
-                saturated = norm > limit
-                if saturated:
-                    tau[dof:dof + 3] *= limit / norm
-            else:
-                saturated = abs(tau[dof]) > limit
-                tau[dof] = np.clip(tau[dof], -limit, limit)
-            self.saturation_counts[name] += int(saturated)
+        ball = tau[self._ball_dofs]  # (n_ball, 3)
+        norms = np.sqrt((ball * ball).sum(axis=1))
+        ball_sat = norms > self._ball_limits
+        if ball_sat.any():
+            scale = np.where(ball_sat, self._ball_limits / np.maximum(norms, 1e-12), 1.0)
+            tau[self._ball_dofs] = ball * scale[:, None]
+        hinge = tau[self._hinge_dofs]
+        hinge_sat = np.abs(hinge) > self._hinge_limits
+        tau[self._hinge_dofs] = np.clip(hinge, -self._hinge_limits, self._hinge_limits)
+        self._sat[self._ball_idx] += ball_sat
+        self._sat[self._hinge_idx] += hinge_sat
         self.torque_evaluations += 1
         return tau
 
     def reset_stats(self):
-        self.saturation_counts = {j[0]: 0 for j in self.joints}
+        self._sat = np.zeros(len(self.joints), dtype=np.int64)
         self.torque_evaluations = 0
+
+    @property
+    def saturation_counts(self) -> dict[str, int]:
+        return dict(zip(self._names, self._sat.tolist()))
 
     def saturation_frequency(self) -> dict[str, float]:
         """Fraction of torque evaluations where each joint hit its limit."""
