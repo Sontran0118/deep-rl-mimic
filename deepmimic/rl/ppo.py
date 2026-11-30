@@ -33,6 +33,7 @@ class PPOConfig:
     lr_value: float = 1e-2
     policy_std: float = 0.05
     max_grad_norm: float | None = None
+    target_kl: float | None = None  # stop an update early once KL > 1.5 * target_kl (off by default)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "PPOConfig":
@@ -186,6 +187,8 @@ class PPO:
         size = obs.shape[0]
         mb = min(cfg.minibatch_size, size)
         logs = defaultdict(list)
+        minibatches_per_epoch = -(-size // mb)
+        steps_done, stopped_early = 0, False
         for _ in range(cfg.epochs):
             perm = self.np_rng.permutation(size)
             for start in range(0, size, mb):
@@ -193,6 +196,16 @@ class PPO:
                 logp = self.policy(obs_n[idx]).log_prob(actions[idx])
                 log_ratio = logp - old_logp[idx]
                 ratio = log_ratio.exp()
+                if cfg.target_kl is not None:
+                    # Early stop (as in Stable-Baselines3): once this minibatch shows the policy
+                    # has moved past 1.5x the KL target, end the whole update before stepping.
+                    with torch.no_grad():
+                        kl = ((ratio - 1) - log_ratio).mean().item()
+                    if kl > 1.5 * cfg.target_kl:
+                        stopped_early = True
+                        if not logs["ppo/approx_kl"]:  # stopped before any step: still report the KL
+                            logs["ppo/approx_kl"].append(torch.tensor(kl))
+                        break
                 a = adv_t[idx]
                 policy_loss = -torch.min(ratio * a, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a).mean()
                 self.policy_opt.zero_grad()
@@ -213,11 +226,16 @@ class PPO:
                     logs["loss/value"].append(value_loss.detach())
                     logs["ppo/approx_kl"].append(((ratio - 1) - log_ratio).mean())
                     logs["ppo/clip_fraction"].append(((ratio - 1).abs() > cfg.clip).float().mean())
+                steps_done += 1
+            if stopped_early:
+                break
 
         with torch.no_grad():
             pred = self.value(obs_n).cpu().numpy()
         var = np.var(flat(returns))
         out = {k: float(torch.stack(v).mean().item()) for k, v in logs.items()}
+        out["ppo/epochs_completed"] = steps_done / minibatches_per_epoch
+        out["ppo/early_stopped"] = float(stopped_early)
         out["ppo/explained_variance"] = float(1 - np.var(flat(returns) - pred) / var) if var > 0 else 0.0
         out["value/mean_target"] = float(returns.mean())
         # Normalizer statistics change only after the update (see module docstring).
