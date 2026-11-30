@@ -1,6 +1,6 @@
 # Deep RL Mimic
 
-A course project reproducing selected parts of [DeepMimic](https://arxiv.org/pdf/1804.02717) in MuJoCo and PyTorch. The current implementation is an M0 scaffold: the environment and training command are **synthetic smoke tests**, not the paper's simulator, imitation reward, or PPO algorithm. Motion clips, the humanoid, and full training are future work.
+A course project reproducing selected parts of [DeepMimic](https://arxiv.org/pdf/1804.02717) in MuJoCo and PyTorch: a 34-DoF humanoid imitates motion-capture clips (walk, run, spinkick, backflip) with a PPO policy that drives PD controllers at 30 Hz.
 
 ## Setup
 
@@ -12,22 +12,47 @@ py -3.11 -m venv .venv
 python -m pip install -e .
 ```
 
-On macOS or Linux, use `python3 -m venv .venv` and `source .venv/bin/activate`, then the same pip command. Windows users can run `.\.venv\Scripts\python.exe -m pip install -e .` without activating the environment. Installing the pinned dependencies downloads PyTorch and MuJoCo; this may take time and disk space.
+On macOS or Linux, use `python3.11 -m venv .venv` (any 3.10–3.12; a plain `python3` may be newer than 3.12) and `source .venv/bin/activate`, then the same pip command. Installing the pinned dependencies downloads PyTorch and MuJoCo; this may take time and disk space.
 
-Run the integration smoke test from the repository root:
+## Common commands
+
+| Command | What it does |
+|---|---|
+| `make test` | All unit tests (`python -m unittest discover -s tests`). |
+| `make smoke` | 1000 steps of the real env + PPO in `runs/smoke/` (seconds). |
+| `make gate` | PPO sanity gate on Pendulum-v1; the return should reach about −200. |
+| `python scripts/train.py --config configs/walk.yaml` | Full training run for one skill. |
+| `python scripts/playback.py --clip walk` | GIF of the reference clip on the humanoid (no physics). |
+| `python scripts/pd_sanity.py --clip walk` | PD controller checks: stand, pinned-root tracking, open-loop replay. |
+| `python scripts/bench_vec.py` | Environment throughput for 1/8/16/32 parallel envs. |
+
+## Training
+
+`scripts/train.py` reads a per-skill config (`configs/{walk,run,spinkick,backflip}.yaml`) and accepts overrides:
 
 ```sh
-python scripts/train.py --config configs/walk.yaml --total-steps 1000
+python scripts/train.py --config configs/walk.yaml --use-rsi false --use-et true --seed 2
+python scripts/train.py --config configs/walk.yaml --set ppo.lr_value=0.001 --n-envs 8
+python scripts/train.py --config configs/walk.yaml --resume      # continue from latest.pt
 ```
 
-Or run `make smoke` where Make is available. This tests environment reset/step, policy sampling, value prediction, and basic gradient updates. It does **not** establish that PPO or motion imitation works. Use `python -m unittest discover -s tests` for the interface and network checks.
+Each run writes to `runs/{skill}_rsi{0|1}_et{0|1}_seed{seed}/`: the resolved `config.yaml`, TensorBoard scalars (`tensorboard --logdir runs`), and `checkpoints/latest.pt` plus `step_<n>.pt` every `checkpoint_every` steps. A checkpoint holds the policy, value network, observation normalizer, optimizers, RNG states, config and step count. Logged scalars include episode return and length, each reward term (`reward/r_pose`, …), policy and value losses, approximate KL, clip fraction, explained variance and steps/s.
 
-## Proposed environment contract
+## Environment contract
 
-`StubMimicEnv` in `deepmimic/envs/mimic_env.py` exposes Gymnasium `reset(seed=...) -> (observation, info)` and `step(action) -> (observation, reward, terminated, truncated, info)`. Observations are float32 with 197 values, the last being phase in [0, 1]; actions are 36 float32 PD target components. `info` contains `phase`, `r_pose`, `r_vel`, `r_ee`, `r_com`, `r_task`, and `fall`. The stub returns random observations, no physical reward components, and synthetic reward `exp(-||action||²)`; episode time limits set `truncated`. The config keys `clip`, `use_rsi`, `use_et`, `task_weight`, and `control_hz` are accepted but RSI, ET, real clip timing, and task rewards are not implemented.
+`MimicEnv` (real MuJoCo simulation) and `StubMimicEnv` (random observations, for debugging) in `deepmimic/envs/mimic_env.py` share the Gymnasium API: `reset(seed=...) -> (obs, info)` and `step(action) -> (obs, reward, terminated, truncated, info)`.
 
-Action bounds, joint ordering, and exact observation feature layout remain provisional until Son and Harvey agree on the real humanoid. No action clipping is applied to the Gaussian policy in the stub. **Both teammates must sign off on the contract** before issue #4 can be closed. Both teammates also need to verify these setup instructions on their own machines for issue #1.
+- **Observation:** 197 float32 values in the root's heading frame (root height, per-link position, rotation and velocities), with phase last. See `deepmimic/envs/observation.py`.
+- **Action:** 36 PD targets: `(angle, axis)` for each of the 8 ball joints and one angle for each of the 4 hinges, in the joint order tabulated in `deepmimic/assets/humanoid.xml`.
+- **Reward:** imitation reward `0.65 r_pose + 0.1 r_vel + 0.15 r_ee + 0.1 r_com` (`deepmimic/envs/reward.py`); `info` carries each term, `r_task`, `phase` and `fall`.
+- **Config keys:** `clip`, `use_rsi` (random start phase), `use_et` (terminate when the torso or head touches the floor), `task_weight` (must be 0 until #20), `control_hz`, `max_episode_steps` (600 = 20 s).
 
-## Networks
+## Code map
 
-`deepmimic.rl.networks` provides separate `PolicyNet` and `ValueNet` models with the paper's 1024/512 ReLU layers. `PolicyNet(obs)` returns a diagonal Gaussian distribution; its configurable standard deviation defaults to 0.05 radians and is a non-trainable buffer. `ObservationNormalizer` is updated explicitly during training and has checkpointable statistics via `state_dict()`. Save its state with the policy and value state when checkpointing is added.
+| Path | Contents |
+|---|---|
+| `deepmimic/data/` | Reference clips from DeepMimic (MIT) and their loader. |
+| `deepmimic/assets/humanoid.xml` | The 13-link, 45 kg humanoid. |
+| `deepmimic/envs/` | Reference playback, PD control, observation, reward, `MimicEnv`. |
+| `deepmimic/rl/` | Networks, GAE, PPO, vectorized envs, trainer. |
+| `configs/` | Per-skill training configs, PD gains, Pendulum gate. |

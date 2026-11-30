@@ -1,73 +1,61 @@
-"""Short integration smoke run; the real PPO trainer is a later milestone."""
+"""Train a PPO imitation policy.
+
+    python scripts/train.py --config configs/walk.yaml
+    python scripts/train.py --config configs/walk.yaml --use-rsi false --seed 2
+    python scripts/train.py --config configs/walk.yaml --resume
+    python scripts/train.py --config configs/pendulum.yaml        # PPO sanity gate
+
+Any config value can be overridden with ``--set key.path=value`` (YAML-parsed),
+e.g. ``--set ppo.lr_value=0.001``.
+"""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
-import numpy as np
-import torch
 import yaml
 
-from deepmimic.envs.mimic_env import StubMimicEnv
-from deepmimic.rl.networks import ObservationNormalizer, PolicyNet, ValueNet
+from deepmimic.rl.trainer import Trainer, apply_overrides, load_config
+
+
+def _bool(text: str) -> bool:
+    value = yaml.safe_load(text)
+    if not isinstance(value, bool):
+        raise argparse.ArgumentTypeError(f"expected true/false, got {text!r}")
+    return value
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--total-steps", type=int, default=1000)
+    parser.add_argument("--total-steps", type=int)
+    parser.add_argument("--seed", type=int)
+    parser.add_argument("--n-envs", type=int)
+    parser.add_argument("--use-rsi", type=_bool, metavar="{true,false}")
+    parser.add_argument("--use-et", type=_bool, metavar="{true,false}")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                        help="override any config value, e.g. ppo.lr_policy=1e-5")
+    parser.add_argument("--runs-root", type=Path, default=Path("runs"))
+    parser.add_argument("--run-dir", type=Path, help="override the runs/<name>/ directory")
+    parser.add_argument("--resume", action="store_true", help="continue from <run-dir>/checkpoints/latest.pt")
+    parser.add_argument("--overwrite", action="store_true", help="delete an existing run directory first")
     args = parser.parse_args()
-    if args.total_steps <= 0:
+    if args.total_steps is not None and args.total_steps <= 0:
         parser.error("--total-steps must be positive")
-    with args.config.open(encoding="utf-8") as f:
-        config = yaml.safe_load(f)
-    seed = int(config.get("seed", 0))
-    torch.manual_seed(seed)
-    torch.set_num_threads(1)
-    env = StubMimicEnv(**config["env"])
-    policy = PolicyNet(std=float(config.get("policy_std", 0.05)))
-    value = ValueNet()
-    normalizer = ObservationNormalizer()
-    optimizer = torch.optim.Adam(list(policy.parameters()) + list(value.parameters()), lr=1e-4)
-    obs, _ = env.reset(seed=seed)
-    obs_batch, action_batch, reward_batch = [], [], []
-    episode_return, completed = 0.0, 0
-    print("Stub smoke run: synthetic reward, simple policy-gradient update; not PPO or real training.")
-    for step in range(args.total_steps):
-        with torch.no_grad():
-            normalized = normalizer(torch.from_numpy(obs))
-            action = policy(normalized).sample().numpy()
-        next_obs, reward, terminated, truncated, _ = env.step(action)
-        obs_batch.append(obs)
-        action_batch.append(action)
-        reward_batch.append(reward)
-        episode_return += reward
-        obs = next_obs
-        if terminated or truncated:
-            completed += 1
-            print(f"episode={completed} step={step + 1} synthetic_return={episode_return:.3f}")
-            obs, _ = env.reset()
-            episode_return = 0.0
-        if len(obs_batch) >= 128 or step + 1 == args.total_steps:
-            states = torch.from_numpy(np.stack(obs_batch))
-            actions = torch.from_numpy(np.stack(action_batch))
-            rewards = torch.tensor(reward_batch, dtype=torch.float32)
-            states_norm = normalizer(states)
-            predicted = value(states_norm)
-            # Synthetic one-step reward is sufficient to exercise gradients here.
-            loss = -(policy(states_norm).log_prob(actions) * (rewards - predicted.detach())).mean()
-            loss = loss + 0.5 * (predicted - rewards).square().mean()
-            if not torch.isfinite(loss):
-                raise RuntimeError("non-finite smoke loss")
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-            normalizer.update(states)
-            obs_batch.clear()
-            action_batch.clear()
-            reward_batch.clear()
-    env.close()
-    print(f"Completed {args.total_steps} stub steps and optimizer updates.")
+
+    overrides = {"total_steps": args.total_steps, "seed": args.seed, "n_envs": args.n_envs,
+                 "env.use_rsi": args.use_rsi, "env.use_et": args.use_et}
+    for item in args.set:
+        key, sep, value = item.partition("=")
+        if not sep:
+            parser.error(f"--set expects KEY=VALUE, got {item!r}")
+        overrides[key] = yaml.safe_load(value)
+    config = apply_overrides(load_config(args.config), overrides)
+    trainer = Trainer(config, runs_root=args.runs_root, run_dir=args.run_dir,
+                      resume=args.resume, overwrite=args.overwrite)
+    print(f"Run directory: {trainer.run_dir}")
+    steps = trainer.train()
+    print(f"Finished at {steps:,} env steps; checkpoint in {trainer.ckpt_dir / 'latest.pt'}")
 
 
 if __name__ == "__main__":

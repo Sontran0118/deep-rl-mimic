@@ -1,0 +1,24 @@
+# backflip: PPO imitation run (stretch goal; step budget is a placeholder, not from Table 2).
+skill: backflip
+env_id: mimic
+env:
+  clip: backflip
+  use_rsi: true
+  use_et: true
+  task_weight: 0.0
+  control_hz: 30
+  max_episode_steps: 600  # 20 s at 30 Hz (paper §10.4)
+seed: 0
+n_envs: 16
+total_steps: 70_000_000
+checkpoint_every: 1_000_000
+ppo:
+  gamma: 0.95
+  lam: 0.95
+  clip: 0.2
+  batch_size: 4096
+  minibatch_size: 256
+  epochs: 5
+  lr_policy: 2.5e-5
+  lr_value: 1.0e-2   # DeepMimic uses a much higher value LR than policy LR
+  policy_std: 0.05   # fixed Gaussian std in radians (paper §5.2)
