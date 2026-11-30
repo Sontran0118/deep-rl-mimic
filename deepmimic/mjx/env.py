@@ -34,6 +34,11 @@ from deepmimic.mjx.math import (axis_angle_to_quat, quat_conj, quat_mul, quat_to
 
 FALL_GEOMS = ("torso", "head")
 
+# On Ampere+ GPUs JAX defaults float32 matmuls to TF32 (~3 significant digits),
+# which put observations ~6e-3 off the CPU reference on an RTX 5090 and degrades
+# the physics. Use full float32 for every matmul in this process's JAX code.
+jax.config.update("jax_default_matmul_precision", "highest")
+
 
 class EnvState(NamedTuple):
     data: mjx.Data
