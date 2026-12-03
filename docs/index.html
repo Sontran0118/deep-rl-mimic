@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep RL Mimic</title>
+<meta name="description" content="Reproducing DeepMimic: a physics-based humanoid that imitates motion capture with reinforcement learning, in MuJoCo and on the GPU with MJX.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a lab's project page, precise and calm, the motion does the talking
+   IDEA a motion-capture lab poster: the capture stage (navy floor of the renders) with readouts around it
+   PICTURE the live demo: reference clip beside the physics character, switched by skill
+   COLOUR navy stage #0b1f4b, paper white, signal orange #d9651f (the labels inside the clips)
+   TYPE Red Hat Display 700 + Red Hat Text
+   LAYOUT laptop: stage band with title strip over a wide demo and a readout column; phone: title, demo, tabs, readouts */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#070f26);--ink:light-dark(#0d1530,#eef1f8);--soft:light-dark(#4a5470,#aab3c8);--line:light-dark(#dfe3ec,#1f2a4a);--panel:light-dark(#f4f6fb,#0d1838);--stage:#0b1f4b;--stage-ink:#eef1f8;--stage-soft:#b9c3db;--accent:#d9651f;--accent-ink:light-dark(#b4500f,#f08a4b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",Arial,sans-serif;font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(28px,3.4vw,40px)}
+h3{font-size:20px}
+p{margin:0}
+a{color:var(--accent-ink)}
+img{max-width:100%;display:block}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+nav{position:sticky;top:0;z-index:5;background:var(--stage);color:var(--stage-ink);border-bottom:1px solid #1d3368}
+nav .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:12px max(5vw,16px)}
+nav b{font-family:"Red Hat Display",Arial,sans-serif;font-size:18px;margin-right:auto}
+nav a{color:var(--stage-soft);text-decoration:none;font-size:15px}
+nav a:hover,nav a:focus-visible{color:#fff}
+.stage{background:var(--stage);color:var(--stage-ink)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px 40px;align-items:start}
+.hero .lede{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr);gap:12px 40px;align-items:end}
+.hero .lede p{color:var(--stage-soft);font-size:17px;max-width:62ch}
+.player{background:#071538;border:1px solid #1d3368;border-radius:14px;overflow:hidden}
+.player img{width:100%;aspect-ratio:966/360;object-fit:contain;background:#000}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;padding:12px}
+.tabs button{font:600 15px "Red Hat Text",Arial,sans-serif;min-height:44px;padding:0 18px;border-radius:22px;border:1px solid #2a4482;background:transparent;color:var(--stage-ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#1a0a00}
+.tabs button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.readout{display:grid;gap:14px}
+.readout div{border-top:1px solid #2a4482;padding-top:10px}
+.readout dt{color:var(--stage-soft);font-size:14px}
+.readout dd{margin:2px 0 0;font:700 26px/1.1 "Red Hat Display",Arial,sans-serif;white-space:nowrap}
+.readout dd small{font:500 14px "Red Hat Text",Arial,sans-serif;color:var(--stage-soft)}
+.cap{font-size:14px;color:var(--stage-soft);padding:0 12px 12px}
+.figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:18px}
+.figs div{border-top:3px solid var(--accent);padding-top:10px}
+.figs b{display:block;font:700 30px/1.1 "Red Hat Display",Arial,sans-serif}
+.figs span{color:var(--stage-soft);font-size:14px}
+.head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 40px;align-items:end;margin-bottom:28px}
+.head p{color:var(--soft);font-size:17px}
+.mdp{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.mdp div{padding:20px;border-left:1px solid var(--line);display:grid;gap:8px;align-content:start}
+.mdp div:first-child{border-left:0}
+.mdp em{font:700 15px "Red Hat Display",Arial,sans-serif;font-style:normal;color:var(--accent-ink)}
+.mdp p{color:var(--soft)}
+.mdp b{color:var(--ink)}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:32px}
+.media{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:10px}
+.media img{border-radius:8px;width:100%}
+.media p{font-size:14px;color:var(--soft)}
+.notes{display:grid;gap:16px}
+.notes div{border-left:3px solid var(--accent);padding-left:14px}
+.notes p{color:var(--soft)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--soft);font-weight:500}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.win td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0;overflow-x:auto;font:14px/1.6 ui-monospace,Menlo,monospace}
+.code{position:relative}
+.code button{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border-radius:18px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 14px "Red Hat Text",Arial,sans-serif;cursor:pointer}
+footer{background:var(--stage);color:var(--stage-soft);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-between}
+footer a{color:#fff}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}.readout{grid-template-columns:repeat(2,minmax(0,1fr))}.mdp{grid-template-columns:repeat(2,minmax(0,1fr))}.mdp div:nth-child(3){border-left:0}.mdp div:nth-child(n+3){border-top:1px solid var(--line)}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.hero .lede,.head{grid-template-columns:minmax(0,1fr)}.figs{grid-template-columns:repeat(2,minmax(0,1fr))}.mdp,.grid4{grid-template-columns:minmax(0,1fr)}.mdp div{border-left:0;border-top:1px solid var(--line)}.mdp div:first-child{border-top:0}table{font-size:13px}th,td{padding:6px 4px}nav a{font-size:14px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><b>Deep RL Mimic</b><a href="#demo">Demo</a><a href="#method">Method</a><a href="#testing">Testing</a><a href="#experiments">Experiments</a><a href="#results">Results</a><a href="#reproduce">Reproduce</a><a href="https://github.com/Sontran0118/deep-rl-mimic">GitHub</a></div></nav>
+
+<header class="stage band" id="demo">
+<div class="wrap hero">
+<div class="lede">
+<h1>A physics humanoid that learns to move like motion capture</h1>
+<p>We reproduced DeepMimic: a 34-degree-of-freedom character in MuJoCo learns, with PPO, to drive its joints so it follows walk, run, spinkick and backflip clips. Training runs on a laptop CPU or 4,096 characters at once on a GPU with MJX.</p>
+</div>
+<div class="player">
+<img id="demo-img" src="media/skill_walk.gif" alt="Walk: reference clip on the left, simulated character on the right" width="966" height="360">
+<div class="tabs" role="group" aria-label="Choose a skill" id="tabs"></div>
+<p class="cap" id="demo-cap"></p>
+</div>
+<dl class="readout" id="readout"></dl>
+<div class="figs" style="grid-column:1/-1">
+<div><b>4</b><span>motion clips</span></div>
+<div><b>34</b><span>degrees of freedom, 45 kg</span></div>
+<div><b>197</b><span>numbers in each observation</span></div>
+<div><b>~9,500</b><span>training steps per second on one GPU</span></div>
+</div>
+</div>
+</header>
+
+<section class="band" id="method">
+<div class="wrap">
+<div class="head"><h2>Imitation as reinforcement learning</h2><p>Each control step the policy reads the character’s state, sets 36 joint targets, the physics advances, and the reward scores how closely the body matches the clip at that moment.</p></div>
+<div class="mdp">
+<div><em>State</em><h3>197 numbers</h3><p>Position, rotation and velocity of all 15 body parts relative to the pelvis, plus the clip’s phase.</p></div>
+<div><em>Action</em><h3>36 joint targets</h3><p>Chosen 30 times a second; PD controllers turn them into torques.</p></div>
+<div><em>Transition</em><h3>MuJoCo at 1,200 Hz</h3><p>40 physics steps per action. Episodes start at a random point of the clip and end if the torso or head touches the ground.</p></div>
+<div><em>Reward</em><h3>Four tracking terms</h3><p><b>0.65</b> pose + <b>0.15</b> hands and feet + <b>0.1</b> velocity + <b>0.1</b> center of mass, each exp(−scale × error).</p></div>
+</div>
+<div class="two">
+<div class="scroll"><table>
+<thead><tr><th>PPO setting</th><th>CPU (paper)</th><th>GPU (ours)</th></tr></thead>
+<tbody>
+<tr><td>Parallel characters</td><td class="n">16</td><td class="n">4,096</td></tr>
+<tr><td>Samples per update</td><td class="n">4,096</td><td class="n">16,384</td></tr>
+<tr><td>Minibatch</td><td class="n">256</td><td class="n">1,024</td></tr>
+<tr><td>Policy learning rate</td><td class="n">2.5e-5</td><td class="n">1e-4</td></tr>
+<tr><td>KL early stop</td><td class="n">none</td><td class="n">0.05</td></tr>
+<tr><td>γ / λ / clip</td><td class="n">0.95 / 0.95 / 0.2</td><td class="n">0.95 / 0.95 / 0.2</td></tr>
+</tbody></table></div>
+<div class="notes">
+<div><h3>Networks</h3><p>Separate policy and value networks, 1024 and 512 ReLU units, with a fixed Gaussian action noise of 0.05 rad.</p></div>
+<div><h3>Two tricks from the paper</h3><p>Reference state initialization starts episodes anywhere in the clip; early termination stops an episode the moment the character falls.</p></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="testing" style="background:var(--panel)">
+<div class="wrap">
+<div class="head"><h2>Every part was tested before a full run</h2><p>Long training hides bugs, so the controller and the GPU simulator were checked on their own first.</p></div>
+<div class="media" style="background:var(--bg)"><img src="media/testing_pd.gif" alt="Three panels: the character standing still, following the walk with its pelvis guided, and falling without a policy" width="1452" height="360" loading="lazy"><p>PD control checks. Left: holds a standing pose for 10 s. Middle: with the pelvis guided, joints follow the walk within 3.4° on average. Right: with no policy, tracking alone falls in about a second, which is what learning has to fix.</p></div>
+<div class="two">
+<div class="media" style="background:var(--bg)"><img src="media/cpu_vs_gpu.gif" alt="The same actions simulated by CPU MuJoCo and by GPU MJX, side by side" width="966" height="360" loading="lazy"><p>The same actions on CPU MuJoCo and on GPU MJX: the two characters fall the same way.</p></div>
+<div class="notes">
+<div><h3>Same physics on CPU and GPU</h3><p>Torques, observation and reward match the CPU code on the same state; rollouts agree to about 1e-7 until a foot strikes the floor, and stay within 1 cm after.</p></div>
+<div><h3>A GPU precision bug, caught by tests</h3><p>On the RTX 5090, JAX defaults to TF32 matrix math, which put observations 6e-3 off. Forcing full float32 fixed it.</p></div>
+<div><h3>Reward self-test</h3><p>Placing the character exactly on the reference scores 1.0 on every term.</p></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="experiments">
+<div class="wrap">
+<div class="head"><h2>Small batches learned; large ones stalled or diverged</h2><p>Before committing GPU hours we ran short experiments. Measured against wall-clock time, only the 16k-sample batch kept up with the paper’s CPU settings, at five times the throughput.</p></div>
+<div class="media"><img src="media/experiments.gif" alt="Episode return and length against wall-clock minutes for five training runs" width="1080" height="414" loading="lazy"><p>Episode return and length per run, plotted against wall-clock minutes.</p></div>
+<div class="two">
+<div class="scroll"><table>
+<thead><tr><th>Run</th><th>Steps</th><th>Minutes</th><th>Return</th><th>Length</th><th>Outcome</th></tr></thead>
+<tbody>
+<tr><td>CPU, batch 4,096, lr 2.5e-5</td><td class="n">1M</td><td class="n">8.5</td><td class="n">17.0</td><td class="n">63</td><td>Learns</td></tr>
+<tr><td>GPU, batch 65k, lr 2.5e-5</td><td class="n">0.66M</td><td class="n">1.1</td><td class="n">3.6</td><td class="n">32</td><td>Too few updates</td></tr>
+<tr><td>GPU, batch 65k, lr 2.5e-4</td><td class="n">3.9M</td><td class="n">6.6</td><td class="n">3.9</td><td class="n">32</td><td>Diverged, KL up to 5,800</td></tr>
+<tr><td>GPU, batch 65k, lr 1e-4, KL stop</td><td class="n">5M</td><td class="n">9.5</td><td class="n">5.5</td><td class="n">34</td><td>Stable, slow</td></tr>
+<tr class="win"><td>GPU, batch 16k, lr 1e-4, KL stop</td><td class="n">4M</td><td class="n">8.4</td><td class="n">17.3</td><td class="n">55</td><td>Chosen</td></tr>
+</tbody></table></div>
+<div class="media"><img src="media/kl_divergence.gif" alt="Approximate KL rising from 0.015 to 5,800 in the diverged run" width="585" height="360" loading="lazy"><p>The diverged run: one overshooting update compounds, until KL is in the thousands. A KL early stop now ends any update that passes 0.075.</p></div>
+</div>
+<div class="two">
+<div class="media"><img src="media/throughput.gif" alt="Bar chart of steps per second: CPU 740 to 4,000, GPU 3,105 to 11,181" width="900" height="396" loading="lazy"><p>Simulation throughput, environment only. The GPU keeps scaling with more characters; the CPU levels off at its 11 cores.</p></div>
+<div class="notes">
+<div><h3>From CPU to GPU</h3><p>We first trained with 16 MuJoCo processes on an Apple M3 Pro, then ported the environment to MJX so one RTX 5090 simulates 4,096 characters in a batch.</p></div>
+<div><h3>What it buys</h3><p>A 60M-step skill drops from about 8.5 hours on the laptop to about 2 hours on the GPU.</p></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band" id="results" style="background:var(--panel)">
+<div class="wrap">
+<div class="head"><h2>Four skills, from a walk to a backflip</h2><p>Each clip shows the motion-capture reference on the left and the simulated character on the right.</p></div>
+<div class="grid4" id="results-grid"></div>
+<p style="color:var(--soft);font-size:14px;margin-top:18px">Demo clips are rendered from MuJoCo physics with PD tracking of the reference. Paper targets (normalized return, Table 2): walk 0.985, run 0.951.</p>
+</div>
+</section>
+
+<section class="band" id="reproduce">
+<div class="wrap">
+<div class="head"><h2>Reproduce it</h2><p>Python 3.10 to 3.12. The GPU path needs an NVIDIA card; everything else runs on a laptop.</p></div>
+<div class="two" style="margin-top:0">
+<div class="code"><button type="button" data-copy="setup">Copy</button><pre id="setup">git clone https://github.com/Sontran0118/deep-rl-mimic.git
+cd deep-rl-mimic
+python3.11 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -e .
+make test        # unit tests
+make smoke       # 1,000 training steps</pre></div>
+<div class="code"><button type="button" data-copy="train">Copy</button><pre id="train"># CPU, paper settings
+python scripts/train.py --config configs/walk.yaml
+
+# GPU (Linux + NVIDIA)
+bash scripts/setup_gpu.sh
+python scripts/train.py --config configs/walk_mjx.yaml
+
+# Figures and clips on this page
+python scripts/make_media.py all</pre></div>
+</div>
+</div>
+</section>
+
+<footer class="band"><div class="wrap">
+<p>Course project reproducing <a href="https://xbpeng.github.io/projects/DeepMimic/index.html">DeepMimic</a> (Peng et al., SIGGRAPH 2018). Motion clips from the DeepMimic release (MIT).</p>
+<p><a href="https://github.com/Sontran0118/deep-rl-mimic">Source on GitHub</a></p>
+</div></footer>
+
+<script>
+{
+const skills = [
+  {id: "walk", name: "Walk", clip: "1.27 s loop", frames: "39 frames", paper: "0.985"},
+  {id: "run", name: "Run", clip: "0.80 s loop", frames: "25 frames", paper: "0.951"},
+  {id: "spinkick", name: "Spinkick", clip: "1.28 s", frames: "78 frames", paper: ""},
+  {id: "backflip", name: "Backflip", clip: "1.75 s", frames: "29 frames", paper: ""},
+];
+const tabs = document.getElementById("tabs");
+const img = document.getElementById("demo-img");
+const cap = document.getElementById("demo-cap");
+const readout = document.getElementById("readout");
+tabs.innerHTML = skills.map(s => `<button type="button" id="tab-${s.id}" data-id="${s.id}" aria-pressed="false">${s.name}</button>`).join("");
+function show(id) {
+  const s = skills.find(k => k.id === id) || skills[0];
+  img.src = `media/skill_${s.id}.gif`;
+  img.alt = `${s.name}: reference clip on the left, simulated character on the right`;
+  cap.textContent = `${s.name}: motion-capture reference (left) and the simulated character (right).`;
+  for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.id === s.id));
+  readout.innerHTML = [
+    ["Skill", s.name],
+    ["Clip", `${s.clip} <small>${s.frames}</small>`],
+    ["Control", "30 Hz <small>40 physics steps each</small>"],
+    ["Paper normalized return", s.paper || "<small>see Table 2</small>"],
+  ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+}
+tabs.addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.id); });
+tabs.addEventListener("keydown", e => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const ids = skills.map(s => s.id);
+  const cur = ids.indexOf(tabs.querySelector("[aria-pressed=true]").dataset.id);
+  const next = ids[(cur + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
+  show(next); document.getElementById(`tab-${next}`).focus();
+});
+document.getElementById("results-grid").innerHTML = skills.map(s => `<figure class="media" style="margin:0;background:var(--bg)"><img src="media/skill_${s.id}.gif" alt="${s.name}: reference clip and simulated character" width="966" height="360" loading="lazy"><figcaption><h3>${s.name}</h3><p>${s.clip}${s.paper ? ` · paper normalized return ${s.paper}` : ""}</p></figcaption></figure>`).join("");
+for (const b of document.querySelectorAll("[data-copy]")) {
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = "Copied"; }
+    catch { b.textContent = "Select and copy"; }
+    setTimeout(() => { b.textContent = "Copy"; }, 1800);
+  });
+}
+show("walk");
+}
+</script>
+</body>
+</html>
