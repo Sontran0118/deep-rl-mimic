@@ -70,6 +70,24 @@ class PPOTests(unittest.TestCase):
         self.assertNotAlmostEqual(float(rollout["next_values"][3, 0]),
                                   float(ppo.predict_value(next_obs)[0]), places=5)
 
+    def test_target_kl_stops_update_early(self):
+        import copy
+        venv = SyncVecEnv([partial(StubMimicEnv, max_episode_steps=10) for _ in range(2)])
+        fast = dict(CFG.to_dict(), lr_policy=1e-2, epochs=4)
+        base = PPO(197, 36, PPOConfig(**fast), seed=0)
+        rollout, _, _ = base.collect(venv, venv.reset(seed=0), 32, EpisodeTracker(2))
+        # Same policy that collected the rollout, with and without the KL guard.
+        unguarded, guarded = copy.deepcopy(base), copy.deepcopy(base)
+        guarded.config = PPOConfig(**dict(fast, target_kl=1e-4))
+        logs = unguarded.update(rollout)
+        self.assertEqual(logs["ppo/epochs_completed"], 4.0)
+        self.assertEqual(logs["ppo/early_stopped"], 0.0)
+        logs = guarded.update(rollout)
+        self.assertGreater(logs["ppo/epochs_completed"], 0.0)  # took at least one step first
+        self.assertLess(logs["ppo/epochs_completed"], 4.0)
+        self.assertEqual(logs["ppo/early_stopped"], 1.0)
+        self.assertTrue(np.isfinite(logs["ppo/approx_kl"]))
+
     def test_state_dict_round_trip(self):
         ppo, *_ = _run(1, iterations=1)
         clone = PPO(197, 36, CFG, seed=99)

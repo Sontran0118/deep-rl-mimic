@@ -3,7 +3,8 @@
 Config files (``configs/<skill>.yaml``):
 
     skill: walk                  # names the run directory
-    env_id: mimic                # mimic | stub | pendulum
+    env_id: mimic                # mimic | mjx (GPU) | stub | pendulum
+    device: cpu                  # where the networks run: cpu | cuda | auto
     env: {...}                   # kwargs for the env (the #4 contract keys)
     seed: 0
     n_envs: 16
@@ -29,7 +30,7 @@ import numpy as np
 import torch
 import yaml
 
-from deepmimic.rl.ppo import PPO, EpisodeTracker, PPOConfig
+from deepmimic.rl.ppo import PPO, EpisodeTracker, PPOConfig, resolve_device
 from deepmimic.rl.vec_env import make_vec_env
 
 
@@ -98,7 +99,7 @@ class Trainer:
         if resume:
             if not latest.exists():
                 raise FileNotFoundError(f"--resume: no checkpoint at {latest}")
-            state = torch.load(latest, weights_only=False)
+            state = torch.load(latest, weights_only=False, map_location="cpu")
             saved = state["config"]
             # The saved config wins; only the step budget may be extended on resume.
             saved["total_steps"] = config.get("total_steps", saved.get("total_steps"))
@@ -118,10 +119,15 @@ class Trainer:
         torch.set_num_threads(int(config.get("torch_threads", 1)))
         self.ppo_cfg = PPOConfig.from_dict(config.get("ppo"))
         self.n_envs = int(config.get("n_envs", 1))
-        self.venv = make_vec_env([env_factory(config)] * self.n_envs)
+        if config.get("env_id") == "mjx":
+            from deepmimic.mjx.env import MjxVecEnv  # needs the optional mjx extra
+            self.venv = MjxVecEnv(self.n_envs, **config.get("env", {}))
+        else:
+            self.venv = make_vec_env([env_factory(config)] * self.n_envs)
         obs_dim = self.venv.observation_space.shape[0]
         action_dim = self.venv.action_space.shape[0]
-        self.ppo = PPO(obs_dim, action_dim, self.ppo_cfg, seed=self.seed)
+        self.device = resolve_device(config.get("device", "cpu"))
+        self.ppo = PPO(obs_dim, action_dim, self.ppo_cfg, seed=self.seed, device=self.device)
         self.step = 0
         if state is not None:
             self.ppo.load_state_dict(state["ppo"])

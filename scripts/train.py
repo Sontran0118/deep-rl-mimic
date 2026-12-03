@@ -18,6 +18,18 @@ import yaml
 from deepmimic.rl.trainer import Trainer, apply_overrides, load_config
 
 
+def _parse_value(text: str):
+    """YAML-parse a --set value; also accept floats without a decimal point (1e-4),
+    which PyYAML's YAML 1.1 rules would otherwise leave as the string "1e-4"."""
+    value = yaml.safe_load(text)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            pass
+    return value
+
+
 def _bool(text: str) -> bool:
     value = yaml.safe_load(text)
     if not isinstance(value, bool):
@@ -49,7 +61,7 @@ def main():
         key, sep, value = item.partition("=")
         if not sep:
             parser.error(f"--set expects KEY=VALUE, got {item!r}")
-        overrides[key] = yaml.safe_load(value)
+        overrides[key] = _parse_value(value)
     config = apply_overrides(load_config(args.config), overrides)
     trainer = Trainer(config, runs_root=args.runs_root, run_dir=args.run_dir,
                       resume=args.resume, overwrite=args.overwrite)
